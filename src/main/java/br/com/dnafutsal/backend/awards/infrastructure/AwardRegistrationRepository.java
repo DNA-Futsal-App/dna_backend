@@ -14,6 +14,12 @@ import java.util.UUID;
 public interface AwardRegistrationRepository
         extends JpaRepository<AwardRegistration, UUID> {
 
+    Optional<AwardRegistration> findByEditionIdAndAthleteInstagramNormalized(UUID editionId, String athleteInstagramNormalized);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from AwardRegistration r where r.id = :id")
+    Optional<AwardRegistration> lockById(@Param("id") UUID id);
+
     Optional<AwardRegistration> findByIdAndRepresentativeUserId(
             UUID id,
             UUID representativeUserId

@@ -72,7 +72,7 @@ public class AwardPreVoteAssessmentService {
                 .map(row -> (AwardRegistrationEntry) row[1]).toList();
 
         Set<UUID> representativeIds = registrations.stream()
-                .map(AwardRegistration::getRepresentativeUserId).collect(Collectors.toSet());
+                .map(AwardRegistration::getRepresentativeUserId).filter(Objects::nonNull).collect(Collectors.toSet());
         Map<UUID, UserAccount> representatives = users.findAllById(representativeIds).stream()
                 .collect(Collectors.toMap(UserAccount::getId, user -> user));
         Map<UUID, List<AwardPreVoteScore>> gradesByEntry = scores.findByEntryIdIn(
@@ -102,7 +102,7 @@ public class AwardPreVoteAssessmentService {
             UserAccount representative = representatives.get(r.getRepresentativeUserId());
             result.add(new AwardPreVoteAssessmentEntryResponse(
                     r.getId(), e.getId(), r.getRegistrationNumber(),
-                    representative == null ? "Responsável indisponível" : representative.getName(),
+                    representative == null ? (r.isAdministrative() ? "Cadastro administrativo" : "Responsável indisponível") : representative.getName(),
                     representative == null ? null : representative.getEmail(),
                     r.getAthleteName(), r.getAthleteInstagram(), r.getTeamName(),
                     e.getReviewStatus(), e.getMediaStatus(), e.getSourceType(), e.getExternalUrl(),

@@ -26,11 +26,14 @@ public class AwardRegistration {
     @Column(name = "edition_id", nullable = false)
     private UUID editionId;
 
-    @Column(name = "representative_user_id", nullable = false)
+    @Column(name = "representative_user_id")
     private UUID representativeUserId;
 
-    @Column(name = "representative_cpf_encrypted", nullable = false, length = 512)
+    @Column(name = "representative_cpf_encrypted", length = 512)
     private String representativeCpfEncrypted;
+
+    @Column(name = "admin_created_by", updatable = false)
+    private UUID adminCreatedBy;
 
     @Column(name = "athlete_name", nullable = false, length = 150)
     private String athleteName;
@@ -124,6 +127,20 @@ public class AwardRegistration {
         this.status = AwardRegistrationStatus.DRAFT;
         this.gender = gender;
     }
+
+    public static AwardRegistration administrative(long number, UUID editionId, UUID adminId,
+            String athleteName, String instagram, String normalized, long eventId, long divisionId,
+            String divisionName, long categoryId, String categoryName, String teamId, String teamName,
+            AwardRegistrationGender gender) {
+        var registration = new AwardRegistration(number, editionId, null, null, athleteName, instagram,
+                normalized, eventId, divisionId, divisionName, categoryId, categoryName, teamId, teamName, gender);
+        registration.adminCreatedBy = java.util.Objects.requireNonNull(adminId);
+        return registration;
+    }
+
+    public boolean isAdministrative() { return adminCreatedBy != null; }
+
+    public UUID getAdminCreatedBy() { return adminCreatedBy; }
 
     @PrePersist
     void onCreate() {

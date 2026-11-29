@@ -30,14 +30,13 @@ public class AwardManualPopularRegistrationService {
     private final UserAccountRepository users;
     private final CurrentUserService currentUser;
     private final SportsCatalogService catalog;
-    private final AwardCpfCipher cpfCipher;
     private final Clock clock;
 
     public AwardManualPopularRegistrationService(AwardEditionRepository editions,
             AwardPreVoteEditionLockRepository locks, AwardPopularContextWindowRepository windows,
             AwardPreVoteFinalistRepository finalists, AwardRegistrationRepository registrations,
             AwardRegistrationEntryRepository entries, UserAccountRepository users,
-            CurrentUserService currentUser, SportsCatalogService catalog, AwardCpfCipher cpfCipher, Clock clock) {
+            CurrentUserService currentUser, SportsCatalogService catalog, Clock clock) {
         this.editions = editions;
         this.locks = locks;
         this.windows = windows;
@@ -47,17 +46,14 @@ public class AwardManualPopularRegistrationService {
         this.users = users;
         this.currentUser = currentUser;
         this.catalog = catalog;
-        this.cpfCipher = cpfCipher;
         this.clock = clock;
     }
 
     public record Request(@NotNull @Valid AwardPopularContext context,
-            @NotBlank @Email @Size(max = 254) String representativeEmail,
-            @Size(max = 14) String representativeCpf,
             @NotBlank @Size(max = 150) String athleteName,
             @NotBlank @Size(max = 64) String athleteInstagram,
             @NotBlank @Size(max = 100) String teamId,
-            @NotBlank @Size(max = 2000) String externalUrl,
+            @Size(max = 2000) String externalUrl,
             @AssertTrue boolean confirmed) { }
 
     public record Result(UUID registrationId, long registrationNumber, UUID entryId) { }
@@ -97,8 +93,17 @@ public class AwardManualPopularRegistrationService {
 
     @Transactional
     public Result register(UUID editionId, Request request) {
+        return register(editionId, request, AwardRegistrationMediaSource.LINK);
+    }
+
+    @Transactional
+    public Result registerUpload(UUID editionId, Request request) {
+        return register(editionId, request, AwardRegistrationMediaSource.UPLOAD);
+    }
+
+    private Result register(UUID editionId, Request request, AwardRegistrationMediaSource source) {
         UUID adminId = currentUser.userId();
-        if (users.findById(adminId).filter(u -> u.getRole() == UserRole.ADMIN).isEmpty()) {
+        if (users.findById(adminId).filter(u -> u.getRole() == UserRole.ADMIN && u.getStatus() == UserStatus.ACTIVE).isEmpty()) {
             throw Errors.forbidden("AWARD_ADMIN_REQUIRED", "Somente administradores podem cadastrar atletas.");
         }
         // Same lock used by individual/batch scheduling and pre-vote finalization.
@@ -114,38 +119,23 @@ public class AwardManualPopularRegistrationService {
         var category = requireCategory(edition, context.gender(), context.divisionId(), context.categoryId(), context.eventId());
         var team = catalog.teams(context.eventId()).stream().filter(t -> t.id().equals(request.teamId())).findFirst()
                 .orElseThrow(() -> Errors.badRequest("AWARD_TEAM_INVALID", "Time inválido para esta categoria."));
-        String url = validateUrl(request.externalUrl());
+        String url = source == AwardRegistrationMediaSource.LINK ? validateUrl(request.externalUrl()) : null;
         String instagram = request.athleteInstagram().trim();
         String normalized = normalizeInstagram(instagram);
         if (!normalized.matches("[a-z0-9._]{1,30}")) {
             throw Errors.badRequest("AWARD_INSTAGRAM_INVALID", "Informe um usuário válido do Instagram do atleta.");
         }
-        var owner = users.findByEmail(request.representativeEmail().trim().toLowerCase(Locale.ROOT))
-                .filter(u -> u.getStatus() == UserStatus.ACTIVE && u.getRole() != UserRole.ADMIN)
-                .orElseThrow(() -> Errors.badRequest("AWARD_REPRESENTATIVE_UNAVAILABLE",
-                        "O responsável precisa possuir uma conta ativa não administrativa."));
-        String profileInstagram = normalizeInstagram(owner.getChildInstagram());
-        if (!profileInstagram.isEmpty() && !profileInstagram.equals(normalized)) {
-            throw Errors.conflict("AWARD_REPRESENTATIVE_INSTAGRAM_MISMATCH",
-                    "O Instagram informado diverge do perfil do responsável.");
-        }
-        var registration = registrations.findByEditionIdAndRepresentativeUserId(editionId, owner.getId()).orElse(null);
+        var registration = registrations.findByEditionIdAndAthleteInstagramNormalized(editionId, normalized).orElse(null);
         if (registration == null) {
-            if (registrations.existsByEditionIdAndAthleteInstagramNormalized(editionId, normalized)) {
-                throw Errors.conflict("AWARD_ATHLETE_ALREADY_REGISTERED", "Este atleta já possui inscrição na edição.");
-            }
-            String cpf = BrazilianCpf.normalize(request.representativeCpf());
-            if (!BrazilianCpf.isValid(cpf)) throw Errors.badRequest("AWARD_CPF_INVALID",
-                    "Informe o CPF válido do responsável para uma nova inscrição.");
-            registration = new AwardRegistration(registrations.nextRegistrationNumber(), editionId, owner.getId(),
-                    cpfCipher.encrypt(cpf), request.athleteName().trim(), instagram, normalized,
+            registration = AwardRegistration.administrative(registrations.nextRegistrationNumber(), editionId, adminId,
+                    request.athleteName().trim(), instagram, normalized,
                     context.eventId(), division.id(), division.name(), category.id(), category.name(),
                     team.id(), team.name(), context.gender());
             registration.submit(clock.instant());
             registration = registrations.saveAndFlush(registration);
         } else {
             // Never submit another person's draft or change any previously submitted modality.
-            if (registration.getStatus() != AwardRegistrationStatus.SUBMITTED
+            if (!registration.isAdministrative() || registration.getStatus() != AwardRegistrationStatus.SUBMITTED
                     || !registration.getAthleteInstagramNormalized().equals(normalized)
                     || !registration.getAthleteName().equalsIgnoreCase(request.athleteName().trim())
                     || registration.getEventId() != context.eventId()
@@ -154,22 +144,30 @@ public class AwardManualPopularRegistrationService {
                     || registration.getGender() != context.gender()
                     || !registration.getTeamId().equals(team.id())) {
                 throw Errors.conflict("AWARD_MANUAL_REGISTRATION_MISMATCH",
-                        "Já existe uma inscrição incompatível ou não enviada para este responsável. Nenhum dado foi alterado.");
+                        "Já existe uma inscrição pública ou incompatível para este atleta. Nenhum dado foi alterado.");
             }
-            if (entries.findByRegistrationIdOrderByCreatedAtAsc(registration.getId()).stream()
-                    .anyMatch(e -> e.getContestCategory() == context.contestCategory())) {
+            var existing = entries.findByRegistrationIdOrderByCreatedAtAsc(registration.getId()).stream()
+                    .filter(e -> e.getContestCategory() == context.contestCategory()).findFirst();
+            if (existing.isPresent()) {
+                var entry = existing.get();
+                // Resume incomplete uploads without replacing approved/rejected entries or links.
+                if (source == AwardRegistrationMediaSource.UPLOAD
+                        && entry.getSourceType() == source
+                        && entry.getReviewStatus() == AwardRegistrationReviewStatus.PENDING_REVIEW) {
+                    return new Result(registration.getId(), registration.getRegistrationNumber(), entry.getId());
+                }
                 throw Errors.conflict("AWARD_MANUAL_ENTRY_EXISTS", "O atleta já possui vídeo nesta modalidade.");
             }
         }
         var entry = new AwardRegistrationEntry(registration.getId(), context.contestCategory(),
-                AwardRegistrationMediaSource.LINK, url);
-        // Explicit admin review only; does NOT generate jury scores or finalist records.
-        entry.approveReview(adminId, clock.instant());
+                source, url);
+        // Uploaded media must be processed and reviewed before becoming eligible for jury scoring.
+        if (source == AwardRegistrationMediaSource.LINK) entry.approveReview(adminId, clock.instant());
         entry = entries.saveAndFlush(entry);
         return new Result(registration.getId(), registration.getRegistrationNumber(), entry.getId());
     }
 
-    private String blocker(UUID editionId, AwardPopularContext c) {
+    String blocker(UUID editionId, AwardPopularContext c) {
         if (windows.findByEditionIdAndEventIdAndDivisionIdAndCategoryIdAndGenderAndContestCategory(
                 editionId, c.eventId(), c.divisionId(), c.categoryId(), c.gender(), c.contestCategory()).isPresent()) {
             return "Esta modalidade já foi programada, aberta ou encerrada.";
@@ -200,6 +198,7 @@ public class AwardManualPopularRegistrationService {
 
     private static String validateUrl(String value) {
         try {
+            if (value == null || value.isBlank()) throw new IllegalArgumentException();
             URI uri = URI.create(value.trim());
             if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) {
                 throw new IllegalArgumentException();

@@ -171,6 +171,7 @@ public class AwardRegistrationReviewService {
                 .map(
                         AwardRegistration::getRepresentativeUserId
                 )
+                .filter(java.util.Objects::nonNull)
                 .forEach(
                         accountIds::add
                 );
@@ -390,10 +391,8 @@ public class AwardRegistrationReviewService {
                         reviewerUserId
                 );
 
-        UserAccount representative =
-                requireUser(
-                        registration.getRepresentativeUserId()
-                );
+        UserAccount representative = registration.isAdministrative() ? null :
+                requireUser(registration.getRepresentativeUserId());
 
         Instant reviewedAt =
                 clock.instant();
@@ -416,7 +415,7 @@ public class AwardRegistrationReviewService {
                         entry
                 );
 
-        if (approved) {
+        if (representative != null && approved) {
             mailOutbox.enqueue(
                     mailTemplates.awardCandidateApproved(
                             representative.getName(),
@@ -428,7 +427,7 @@ public class AwardRegistrationReviewService {
                             edition.getName()
                     )
             );
-        } else {
+        } else if (representative != null) {
             mailOutbox.enqueue(
                     mailTemplates.awardCandidateRejected(
                             representative.getName(),
@@ -547,7 +546,7 @@ public class AwardRegistrationReviewService {
                 registration.getRepresentativeUserId(),
                 representative != null
                         ? representative.getName()
-                        : "Usuário indisponível",
+                        : registration.isAdministrative() ? "Cadastro administrativo" : "Usuário indisponível",
                 representative != null
                         ? representative.getEmail()
                         : "",
