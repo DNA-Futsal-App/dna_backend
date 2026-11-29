@@ -28,7 +28,10 @@ class AwardManualPopularUploadServiceTest {
     private final AwardRegistrationEntryRepository entries = mock(AwardRegistrationEntryRepository.class);
     private final CurrentUserService currentUser = mock(CurrentUserService.class);
     private final UserAccountRepository users = mock(UserAccountRepository.class);
-    private final AwardRegistrationProperties properties = mock(AwardRegistrationProperties.class);
+    private final AwardRegistrationProperties properties = new AwardRegistrationProperties(
+            null, Duration.ofMinutes(15), 1000L, 0, 0, 0, 0,
+            null, null, null, null,
+            null, null, null, null, null, null, null, null, null);
     private final OracleAwardVideoStorage storage = mock(OracleAwardVideoStorage.class);
     private final AwardVideoProcessingService processing = mock(AwardVideoProcessingService.class);
     private final AwardManualPopularUploadService service = new AwardManualPopularUploadService(manual, locks,
@@ -51,8 +54,6 @@ class AwardManualPopularUploadServiceTest {
         when(users.findById(adminId)).thenReturn(Optional.of(admin));
         when(admin.getRole()).thenReturn(UserRole.ADMIN);
         when(admin.getStatus()).thenReturn(UserStatus.ACTIVE);
-        when(properties.effectiveMaxUploadBytes()).thenReturn(1000L);
-        when(properties.effectiveUploadTicketTtl()).thenReturn(Duration.ofMinutes(15));
         when(locks.lockEdition(editionId)).thenReturn(Optional.of(mock(AwardEdition.class)));
         when(registrations.findById(registration.getId())).thenReturn(Optional.of(registration));
         when(entries.findByIdAndRegistrationId(entry.getId(), registration.getId())).thenReturn(Optional.of(entry));
