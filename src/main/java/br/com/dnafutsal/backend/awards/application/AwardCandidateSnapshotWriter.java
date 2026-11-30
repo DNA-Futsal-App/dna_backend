@@ -83,11 +83,16 @@ public class AwardCandidateSnapshotWriter {
             }
         }
 
+        List<AwardTeamCandidateSnapshot.Candidate> sourceCandidates =
+                managedType == AwardCandidateType.COACH
+                        ? AwardCoachIdentityResolver.resolve(snapshot, remaining)
+                        : snapshot.candidates();
+
         Map<String, AwardTeamCandidateSnapshot.Candidate> incoming =
                 new LinkedHashMap<>();
 
         for (AwardTeamCandidateSnapshot.Candidate candidate
-                : snapshot.candidates()) {
+                : sourceCandidates) {
             if (managedType != null
                     && candidate.type() != managedType) {
                 continue;
