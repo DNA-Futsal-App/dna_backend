@@ -349,7 +349,8 @@ class CoachCategoryApplicationServiceTest {
         when(row.getLong("category_id")).thenReturn(7L);
         when(row.getString("gender")).thenReturn("MALE");
         when(row.getString("team_id")).thenReturn("10");
-        // Explicitly model every column read by map(), including nullable review fields.
+        // Model every column consumed by map(), including nullable review fields.
+        // Strict Mockito stubbing must not mistake a different column for a typo.
         doReturn(UUID.randomUUID()).when(row).getObject("link_id", UUID.class);
         doReturn("Clube X").when(row).getString("team_name");
         doReturn("Treinador").when(row).getString("coach_role");
