@@ -160,7 +160,9 @@ public class AwardCandidateSnapshotWriter {
 
         int deactivated = 0;
 
-        if (deactivateMissing) {
+        // The FPFS roster may be partial and the tally rejects inactive candidates.
+        // Do not automatically withdraw nominal coaches during a roster read/sync.
+        if (deactivateMissing && managedType != AwardCandidateType.COACH) {
             for (AwardCandidate stale : remaining.values()) {
                 // A synthetic TEAM_VOTE candidate represents a team ballot option,
                 // not a person returned in the latest FPFS staff roster.
