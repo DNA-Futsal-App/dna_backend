@@ -71,9 +71,13 @@ public class AwardVideoProcessingService {
         if (owner == null) {
             return;
         }
-        var account = users.findByIdForUpdate(owner.getRepresentativeUserId()).orElse(null);
-        if (account == null || account.getStatus() != UserStatus.ACTIVE) {
-            return;
+        // Administrative media belongs to the registration, not to the creating admin account.
+        if (owner.isAdministrative()) {
+            owner = registrations.lockById(registrationId).orElse(null);
+            if (owner == null || !owner.isAdministrative()) return;
+        } else {
+            var account = users.findByIdForUpdate(owner.getRepresentativeUserId()).orElse(null);
+            if (account == null || account.getStatus() != UserStatus.ACTIVE) return;
         }
         Path raw = null;
 
@@ -153,10 +157,13 @@ public class AwardVideoProcessingService {
                             entry
                     );
 
-            mediaTracker.track(account.getId(), "OBJECT", newObjectName);
-            mediaTracker.track(account.getId(), "OBJECT", oldObjectName);
-            mediaTracker.track(account.getId(), "OBJECT", expectedPendingObjectName);
-            mediaTracker.track(account.getId(), "PAR", pendingParId);
+            if (!registration.isAdministrative()) {
+                UUID ownerId = registration.getRepresentativeUserId();
+                mediaTracker.track(ownerId, "OBJECT", newObjectName);
+                mediaTracker.track(ownerId, "OBJECT", oldObjectName);
+                mediaTracker.track(ownerId, "OBJECT", expectedPendingObjectName);
+                mediaTracker.track(ownerId, "PAR", pendingParId);
+            }
             storage.uploadProcessedVideo(
                     newObjectName,
                     processed.path()
@@ -297,7 +304,7 @@ public class AwardVideoProcessingService {
                 + entry.getContestCategory()
                 .storageSlug()
                 + "_"
-                + registration.getRepresentativeUserId()
+                + (registration.isAdministrative() ? "admin" : registration.getRepresentativeUserId())
                 + "_"
                 + String.format(
                 Locale.ROOT,
