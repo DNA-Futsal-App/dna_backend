@@ -67,6 +67,24 @@ class CoachCategoryLinkServiceTest {
     }
 
     @Test
+    void issuesInvitationsFor2026Sub20AndPrincipalWithoutReadingGoldClassification() {
+        when(editions.findById(edition.getId())).thenReturn(Optional.of(edition));
+        when(catalog.categories(2026, "Paulista", 3)).thenReturn(List.of(
+                new CatalogCategoryView(71, "Sub-20", 912),
+                new CatalogCategoryView(72, "Principal", 917)));
+        when(user.userId()).thenReturn(UUID.randomUUID());
+
+        var sub20 = service.create(edition.getId(), new CoachCategoryLinkService.CreateRequest(
+                912, 3, 71, AwardRegistrationGender.MALE, now.plusSeconds(3600)));
+        var principal = service.create(edition.getId(), new CoachCategoryLinkService.CreateRequest(
+                917, 3, 72, AwardRegistrationGender.MALE, now.plusSeconds(3600)));
+        assertThat(sub20.link().eventId()).isEqualTo(912);
+        assertThat(principal.link().eventId()).isEqualTo(917);
+        assertThat(sub20.link().available()).isTrue();
+        assertThat(principal.link().available()).isTrue();
+        verifyNoInteractions(gold);
+    }
+    @Test
     void generatesOpaqueInvitationWhenGoldIsClassifiedAutomatically() {
         when(editions.findById(edition.getId())).thenReturn(Optional.of(edition));
         when(catalog.categories(2026, "Paulista", 4)).thenReturn(List.of(

@@ -97,8 +97,11 @@ public class CoachCategoryLinkService {
             throw Errors.badRequest("COACH_CATEGORY_CONTEXT_INVALID",
                     "A categoria e o evento não pertencem à modalidade/divisão informada.");
         }
-        // Eligibility comes from the sports classification; no administrative approval.
-        if (gold.eligibleTeamIds(editionId, request.eventId(),
+        // These two contexts allow invitations before the quarterfinal data is complete.
+        // Candidate eligibility is still enforced by the voting engine.
+        boolean independentInvite = request.gender() == AwardRegistrationGender.MALE
+                && AwardQuarterfinalEligibility.applies(edition.getSeason(), request.eventId(), request.divisionId());
+        if (!independentInvite && gold.eligibleTeamIds(editionId, request.eventId(),
                 request.divisionId(), request.categoryId()).isEmpty()) {
             throw Errors.conflict("AWARD_GOLD_CLASSIFICATION_EMPTY",
                     "A categoria não possui equipes classificadas na Chave Ouro.");

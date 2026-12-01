@@ -64,6 +64,17 @@ public class AwardGoldEligibilityService {
                 official.putIfAbsent(team.id(), team);
             }
         }
+        // Preserve the existing Gold classifier; only the two confirmed 2026 events
+        // may use the equivalent official quarterfinal bracket when Gold is absent.
+        if (AwardQuarterfinalEligibility.applies(data.event().season(), eventId, divisionId)
+                && "PAULISTA".equals(normalizedStage)
+                && classified.stream().noneMatch(entry -> entry.key() == CompetitionKey.GOLD)) {
+            var quarterfinals = AwardQuarterfinalEligibility.resolve(data, official);
+            List<Team> eligible = quarterfinals.teams().stream()
+                    .map(team -> new Team(team.id(), team.name(), null)).toList();
+            return new Report(editionId, eventId, divisionId, categoryId, normalizedStage,
+                    data.collectedAt(), null, false, eligible, List.of(), quarterfinals.unresolved());
+        }
         List<Team> gold = new ArrayList<>();
         Set<String> unresolved = new TreeSet<>();
         for (CompetitionKeyView entry : classified) {
@@ -226,7 +237,11 @@ public class AwardGoldEligibilityService {
 
     private SportsSnapshot requireContext(UUID editionId, long eventId, long divisionId, long categoryId) {
         AwardEdition edition = requireEdition(editionId);
-        CatalogCategoryView category = sports.categories(edition.getSeason(), divisionId).stream()
+        // Explicitly use the male Paulista catalog only for the two known contexts.
+        List<CatalogCategoryView> categories = AwardQuarterfinalEligibility.applies(edition.getSeason(), eventId, divisionId)
+                ? sports.categories(edition.getSeason(), "Paulista", divisionId)
+                : sports.categories(edition.getSeason(), divisionId);
+        CatalogCategoryView category = categories.stream()
                 .filter(item -> item.id() == categoryId).findFirst()
                 .orElseThrow(() -> Errors.badRequest("AWARD_CATEGORY_INVALID",
                         "A categoria não pertence à divisão e temporada selecionadas."));

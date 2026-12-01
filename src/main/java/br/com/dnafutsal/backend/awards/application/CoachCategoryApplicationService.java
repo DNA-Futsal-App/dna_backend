@@ -268,10 +268,16 @@ public class CoachCategoryApplicationService {
                 "Não foi possível registrar o credenciamento do treinador.", null, diagnostics);
     }
 
+    private boolean independentCredential(UUID editionId, long eventId, long divisionId) {
+        return AwardQuarterfinalEligibility.isTargetEvent(eventId, divisionId)
+                && AwardQuarterfinalEligibility.applies(requireEdition(editionId).getSeason(), eventId, divisionId);
+    }
+
     private void createVotingContext(UserAccount user, UUID editionId, long eventId,
                                      long divisionId, long categoryId, String teamId) {
-        // The coach can represent any team; only Gold teams can receive votes.
-        if (gold.eligibleTeamIds(editionId, eventId, divisionId, categoryId).isEmpty()) {
+        // Only candidate eligibility, not voter registration, depends on the quarterfinal data.
+        if (!independentCredential(editionId, eventId, divisionId)
+                && gold.eligibleTeamIds(editionId, eventId, divisionId, categoryId).isEmpty()) {
             throw Errors.conflict("AWARD_GOLD_CLASSIFICATION_EMPTY",
                     "A categoria não possui equipes classificadas na Chave Ouro.");
         }
@@ -328,7 +334,8 @@ public class CoachCategoryApplicationService {
                     "Há um contexto desativado nesta categoria. Não será reabilitado automaticamente.");
         }
         if (dryRun) {
-            if (gold.eligibleTeamIds(app.editionId(), app.eventId(), app.divisionId(), app.categoryId()).isEmpty()) {
+            if (!independentCredential(app.editionId(), app.eventId(), app.divisionId())
+                    && gold.eligibleTeamIds(app.editionId(), app.eventId(), app.divisionId(), app.categoryId()).isEmpty()) {
                 throw Errors.conflict("AWARD_GOLD_CLASSIFICATION_EMPTY", "A categoria não possui Chave Ouro.");
             }
         } else {
