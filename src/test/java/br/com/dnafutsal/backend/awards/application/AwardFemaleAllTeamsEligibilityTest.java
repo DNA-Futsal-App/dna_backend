@@ -68,8 +68,8 @@ class AwardFemaleAllTeamsEligibilityTest {
     @Test
     void emptyOfficialCatalogCannotReleaseInvitation() {
         configure("Sub-20", "A2", List.of());
-        assertThat(report().teams()).isEmpty();
-        assertThat(report().unresolvedTeams()).contains("catalogo-oficial-sem-equipes");
+        assertThatThrownBy(this::report).isInstanceOf(BusinessException.class)
+                .hasMessageContaining("catalogo-oficial-sem-equipes");
         assertThatThrownBy(() -> links.create(edition.getId(), request()))
                 .isInstanceOf(BusinessException.class);
         verifyNoInteractions(inviteJdbc, eligibilityJdbc, keys);
@@ -78,9 +78,10 @@ class AwardFemaleAllTeamsEligibilityTest {
     @Test
     void invalidOfficialClubDoesNotReleasePartialCandidates() {
         configure("Principal", "A2", List.of(teams.get(0), new TeamView("", "Sem ID", null, null)));
-        assertThat(report().teams()).isEmpty();
-        assertThat(report().unresolvedTeams()).contains("equipe-oficial-sem-id");
-        assertThat(eligibility.eligibleTeamIds(edition.getId(), EVENT, DIVISION, CATEGORY)).isEmpty();
+        assertThatThrownBy(this::report).isInstanceOf(BusinessException.class)
+                .hasMessageContaining("equipe-oficial-sem-id");
+        assertThatThrownBy(() -> eligibility.eligibleTeamIds(edition.getId(), EVENT, DIVISION, CATEGORY))
+                .isInstanceOf(BusinessException.class);
     }
 
     @Test
@@ -95,13 +96,13 @@ class AwardFemaleAllTeamsEligibilityTest {
     @Test
     void scopeIsLimitedToTwoFemaleCategoriesInThe2026Paulista() {
         assertThat(AwardFemaleAllTeamsEligibility.applies(
-                new SportsEventView(EVENT, "Campeonato Paulista", 2026, "Principal", "A2", null), "PAULISTA")).isFalse();
+                new SportsEventView(EVENT, "Campeonato Paulista", 2026, "Principal", "A2", null), "PAULISTA", "Principal")).isFalse();
         assertThat(AwardFemaleAllTeamsEligibility.applies(
-                new SportsEventView(EVENT, "Campeonato Paulista Feminino", 2027, "Principal", "A2", null), "PAULISTA")).isFalse();
+                new SportsEventView(EVENT, "Campeonato Paulista Feminino", 2027, "Principal", "A2", null), "PAULISTA", "Principal")).isFalse();
         assertThat(AwardFemaleAllTeamsEligibility.applies(
-                new SportsEventView(EVENT, "Campeonato Paulista Feminino", 2026, "Principal", "A2", null), "UNIAO")).isFalse();
+                new SportsEventView(EVENT, "Campeonato Paulista Feminino", 2026, "Principal", "A2", null), "UNIAO", "Principal")).isFalse();
         assertThat(AwardFemaleAllTeamsEligibility.applies(
-                new SportsEventView(EVENT, "Paulista Feminino", 2026, "Sub-20", "A1", null), "PAULISTA")).isTrue();
+                new SportsEventView(EVENT, "Paulista Feminino", 2026, "Sub-20", "A1", null), "PAULISTA", "Sub-20")).isTrue();
     }
 
     @Test
@@ -109,6 +110,44 @@ class AwardFemaleAllTeamsEligibilityTest {
         configure("Sub20", "A2", List.of(teams.get(0), teams.get(0), teams.get(1)));
         assertThat(report().teams()).extracting(AwardGoldEligibilityService.Team::id)
                 .containsExactly("1", "2");
+    }
+
+    @Test
+    void officialSub20CategoryControlsGoldEvenWhenSnapshotUsesDifferentLabel() {
+        configure("Sub-20 Feminino", "A2", teams);
+        snapshotCategory("Categoria de base");
+        when(user.userId()).thenReturn(UUID.randomUUID());
+        assertThat(report().teams()).extracting(AwardGoldEligibilityService.Team::id)
+                .containsExactlyInAnyOrder("1", "2", "3", "4", "5", "6", "7");
+        assertThat(report().unresolvedTeams()).isEmpty();
+        assertThat(report().ambiguousTeamIds()).isEmpty();
+        assertThat(links.create(edition.getId(), request()).link().available()).isTrue();
+        verifyNoInteractions(keys);
+    }
+
+    @Test
+    void officialPrincipalCategoryControlsGoldEvenWhenSnapshotUsesDifferentLabel() {
+        configure("Principal Feminino", "A2", teams);
+        snapshotCategory("Adulto");
+        assertThat(report().teams()).hasSize(7);
+        assertThat(report().unresolvedTeams()).isEmpty();
+        assertThat(eligibility.eligibleTeamIds(edition.getId(), EVENT, DIVISION, CATEGORY)).hasSize(7);
+        verifyNoInteractions(keys);
+    }
+
+    @Test
+    void snapshotCannotExpandGoldForAnotherOfficialFemaleCategory() {
+        configure("Sub-18 Feminino", "A2", teams);
+        snapshotCategory("Principal Feminino");
+        when(keys.competitionKeys(new SportsFilter(EVENT, null), "PAULISTA"))
+                .thenReturn(List.of(new CompetitionKeyView("1", "Clube 1", CompetitionKey.GOLD)));
+        assertThat(report().teams()).extracting(AwardGoldEligibilityService.Team::id).containsExactly("1");
+    }
+
+    private void snapshotCategory(String category) {
+        when(snapshots.snapshot(EVENT)).thenReturn(new SportsSnapshot(
+                new SportsEventView(EVENT, "Campeonato Paulista Feminino", 2026, category, "A2", null),
+                teams, List.of(), List.of(), List.of(), NOW));
     }
 
     private void verifyInvitation(String category) {

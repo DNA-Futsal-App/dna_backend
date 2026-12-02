@@ -52,16 +52,23 @@ public class AwardGoldEligibilityService {
     @Transactional(readOnly = true)
     public Report preview(UUID editionId, long eventId, long divisionId, long categoryId, String stage) {
         String normalizedStage = stage(stage);
-        SportsSnapshot data = requireContext(editionId, eventId, divisionId, categoryId);
+        VerifiedContext context = requireContext(editionId, eventId, divisionId, categoryId);
+        SportsSnapshot data = context.snapshot();
 
-        // 2026 business rule: every official club in the female Sub-20 and
-        // Principal is eligible, regardless of the sporting phase or key.
-        if (AwardFemaleAllTeamsEligibility.applies(data.event(), normalizedStage)) {
+        // Prize-only Gold classification: every official club in these two female
+        // categories is Gold, irrespective of the sporting phase or classification.
+        // Use the validated catalog category, not the scraped snapshot category label.
+        if (AwardFemaleAllTeamsEligibility.applies(data.event(), normalizedStage, context.category().name())) {
             var allTeams = AwardFemaleAllTeamsEligibility.resolve(sports.teams(eventId));
+            if (!allTeams.unresolved().isEmpty()) {
+                throw Errors.conflict("AWARD_FEMALE_GOLD_CATALOG_INVALID",
+                        "Não foi possível classificar todos os clubes oficiais como Chave Ouro: "
+                                + String.join(", ", allTeams.unresolved()));
+            }
             List<Team> eligible = allTeams.teams().stream()
                     .map(team -> new Team(team.id(), team.name(), null)).toList();
             return new Report(editionId, eventId, divisionId, categoryId, normalizedStage,
-                    data.collectedAt(), null, false, eligible, List.of(), allTeams.unresolved());
+                    data.collectedAt(), null, false, eligible, List.of(), List.of());
         }
 
         // The prize uses the exact classification source of /api/v1/standings/keys.
@@ -245,7 +252,9 @@ public class AwardGoldEligibilityService {
                 "AWARD_EDITION_NOT_FOUND", "Edição do prêmio não encontrada."));
     }
 
-    private SportsSnapshot requireContext(UUID editionId, long eventId, long divisionId, long categoryId) {
+    private record VerifiedContext(SportsSnapshot snapshot, CatalogCategoryView category) { }
+
+    private VerifiedContext requireContext(UUID editionId, long eventId, long divisionId, long categoryId) {
         AwardEdition edition = requireEdition(editionId);
         // Resolve the competition from official event metadata, not from a client flag.
         SportsSnapshot snapshot = snapshots.snapshot(eventId);
@@ -268,11 +277,12 @@ public class AwardGoldEligibilityService {
             throw Errors.badRequest("AWARD_CATEGORY_INVALID",
                     "A categoria não pertence à divisão e temporada selecionadas.");
         }
-        if (categories.stream().noneMatch(item -> item.id() == categoryId && item.eventId() == eventId)) {
-            throw Errors.badRequest("AWARD_EVENT_MISMATCH",
-                    "O evento não corresponde à divisão e categoria selecionadas.");
-        }
-        return snapshot;
+        CatalogCategoryView category = categories.stream()
+                .filter(item -> item.id() == categoryId && item.eventId() == eventId)
+                .findFirst()
+                .orElseThrow(() -> Errors.badRequest("AWARD_EVENT_MISMATCH",
+                        "O evento não corresponde à divisão e categoria selecionadas."));
+        return new VerifiedContext(snapshot, category);
     }
 
     private String stage(String stage) {

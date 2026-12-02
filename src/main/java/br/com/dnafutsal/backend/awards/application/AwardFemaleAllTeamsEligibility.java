@@ -15,15 +15,16 @@ import java.util.TreeSet;
 /** Explicit 2026 award policy: all official clubs in Paulista Feminino Sub-20 and Principal. */
 final class AwardFemaleAllTeamsEligibility {
     private static final Set<String> CATEGORIES = Set.of(
-            "sub 20", "sub20", "sub 20 feminino", "sub20 feminino", "principal", "principal feminino");
+            "sub 20", "sub20", "sub 20 feminino", "sub20 feminino", "feminino sub 20", "feminino sub20",
+            "principal", "principal feminino", "feminino principal");
 
     private AwardFemaleAllTeamsEligibility() { }
 
-    static boolean applies(SportsEventView event, String stage) {
+    static boolean applies(SportsEventView event, String stage, String officialCategory) {
         String title = normalize(event.title());
         return event.season() == 2026 && "PAULISTA".equals(stage)
                 && (title.equals("paulista feminino") || title.equals("campeonato paulista feminino"))
-                && CATEGORIES.contains(normalize(event.category()));
+                && CATEGORIES.contains(normalize(officialCategory));
     }
 
     static Resolution resolve(List<TeamView> officialTeams) {
