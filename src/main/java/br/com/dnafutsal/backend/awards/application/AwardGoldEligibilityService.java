@@ -54,6 +54,16 @@ public class AwardGoldEligibilityService {
         String normalizedStage = stage(stage);
         SportsSnapshot data = requireContext(editionId, eventId, divisionId, categoryId);
 
+        // 2026 business rule: every official club in the female Sub-20 and
+        // Principal is eligible, regardless of the sporting phase or key.
+        if (AwardFemaleAllTeamsEligibility.applies(data.event(), normalizedStage)) {
+            var allTeams = AwardFemaleAllTeamsEligibility.resolve(sports.teams(eventId));
+            List<Team> eligible = allTeams.teams().stream()
+                    .map(team -> new Team(team.id(), team.name(), null)).toList();
+            return new Report(editionId, eventId, divisionId, categoryId, normalizedStage,
+                    data.collectedAt(), null, false, eligible, List.of(), allTeams.unresolved());
+        }
+
         // The prize uses the exact classification source of /api/v1/standings/keys.
         // Do not maintain a second Ouro/Prata/Bronze classifier for awards.
         List<CompetitionKeyView> classified = sportsKeys.competitionKeys(
