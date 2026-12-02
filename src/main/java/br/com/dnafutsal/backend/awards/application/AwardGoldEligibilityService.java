@@ -237,22 +237,30 @@ public class AwardGoldEligibilityService {
 
     private SportsSnapshot requireContext(UUID editionId, long eventId, long divisionId, long categoryId) {
         AwardEdition edition = requireEdition(editionId);
-        // Explicitly use the male Paulista catalog only for the two known contexts.
-        List<CatalogCategoryView> categories = AwardQuarterfinalEligibility.applies(edition.getSeason(), eventId, divisionId)
-                ? sports.categories(edition.getSeason(), "Paulista", divisionId)
-                : sports.categories(edition.getSeason(), divisionId);
-        CatalogCategoryView category = categories.stream()
-                .filter(item -> item.id() == categoryId).findFirst()
-                .orElseThrow(() -> Errors.badRequest("AWARD_CATEGORY_INVALID",
-                        "A categoria não pertence à divisão e temporada selecionadas."));
-        if (category.eventId() != eventId) {
-            throw Errors.badRequest("AWARD_EVENT_MISMATCH",
-                    "O evento não corresponde à divisão e categoria selecionadas.");
-        }
+        // Resolve the competition from official event metadata, not from a client flag.
         SportsSnapshot snapshot = snapshots.snapshot(eventId);
         if (snapshot.event().season() != edition.getSeason()) {
             throw Errors.badRequest("AWARD_SEASON_MISMATCH",
                     "A temporada do evento não corresponde à edição do prêmio.");
+        }
+        String title = snapshot.event().title() == null ? ""
+                : snapshot.event().title().strip().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
+        boolean femalePaulista = title.equals("paulista feminino")
+                || title.equals("campeonato paulista feminino");
+        // The untitled catalog defaults to the male Paulista in the scraper.
+        // Preserve the existing catalog path for all non-female contexts.
+        List<CatalogCategoryView> categories = femalePaulista
+                ? sports.categories(edition.getSeason(), "Paulista Feminino", divisionId)
+                : AwardQuarterfinalEligibility.applies(edition.getSeason(), eventId, divisionId)
+                    ? sports.categories(edition.getSeason(), "Paulista", divisionId)
+                    : sports.categories(edition.getSeason(), divisionId);
+        if (categories.stream().noneMatch(item -> item.id() == categoryId)) {
+            throw Errors.badRequest("AWARD_CATEGORY_INVALID",
+                    "A categoria não pertence à divisão e temporada selecionadas.");
+        }
+        if (categories.stream().noneMatch(item -> item.id() == categoryId && item.eventId() == eventId)) {
+            throw Errors.badRequest("AWARD_EVENT_MISMATCH",
+                    "O evento não corresponde à divisão e categoria selecionadas.");
         }
         return snapshot;
     }
