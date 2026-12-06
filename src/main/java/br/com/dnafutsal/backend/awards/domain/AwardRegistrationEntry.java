@@ -78,6 +78,9 @@ public class AwardRegistrationEntry {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Column(name = "administrative_media_revalidated_at")
+    private Instant administrativeMediaRevalidatedAt;
+
     @Version
     private long version;
 
@@ -210,6 +213,7 @@ public class AwardRegistrationEntry {
     }
 
     private void resetReview() {
+        this.administrativeMediaRevalidatedAt = null;
         this.reviewStatus = AwardRegistrationReviewStatus.PENDING_REVIEW;
         this.reviewedAt = null;
         this.reviewedByUserId = null;
@@ -270,6 +274,17 @@ public class AwardRegistrationEntry {
                     "This entry already has a review decision."
             );
         }
+    }
+
+    public long getVersion() { return version; }
+
+    public Instant getAdministrativeMediaRevalidatedAt() { return administrativeMediaRevalidatedAt; }
+
+    public void markAdministrativeMediaRevalidation(Instant approvedAt) {
+        if (reviewStatus != AwardRegistrationReviewStatus.APPROVED || !java.util.Objects.equals(reviewedAt, approvedAt)) {
+            throw new IllegalStateException("A mídia precisa estar aprovada antes da revalidação administrativa.");
+        }
+        administrativeMediaRevalidatedAt = approvedAt;
     }
 
     public UUID getId() {

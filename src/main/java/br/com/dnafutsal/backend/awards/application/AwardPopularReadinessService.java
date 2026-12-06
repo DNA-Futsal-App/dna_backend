@@ -62,20 +62,6 @@ public class AwardPopularReadinessService {
                 }
             }
         }
-        List<AwardMissingAdminResponse> missing = new ArrayList<>();
-        for (UserAccount admin : activeAdmins) {
-            List<AwardMissingVideoResponse> unscored = new ArrayList<>();
-            for (AwardRegistrationEntry entry : approved) {
-                if (!voters.getOrDefault(entry.getId(), Set.of()).contains(admin.getId())) {
-                    AwardRegistration registration = byRegistration.get(entry.getRegistrationId());
-                    unscored.add(new AwardMissingVideoResponse(entry.getId(),
-                            registration == null ? "Inscrição indisponível" : registration.getAthleteName(),
-                            registration == null ? 0 : registration.getRegistrationNumber()));
-                }
-            }
-            if (!unscored.isEmpty()) missing.add(new AwardMissingAdminResponse(
-                    admin.getId(), admin.getName(), admin.getEmail(), unscored));
-        }
         boolean fourAllowed = finalists.allowsFourFinalists(editionId, context.eventId(), context.divisionId(),
                 context.categoryId(), context.gender().name(), context.contestCategory().name());
         var decisionContext = new AwardPreVoteContextRequest(context.eventId(), context.divisionId(),
@@ -89,6 +75,25 @@ public class AwardPopularReadinessService {
         for (int i = 0; i < published.size(); i++) {
             if (published.get(i).getRank() != i + 1) finalistsConfirmed = false;
         }
+        // Administrative revalidation preserves a previously homologated rank. It does not create or
+        // modify jury scores. Before homologation the new approval still requires all new scores.
+        Set<UUID> revalidated = finalistsConfirmed ? approved.stream()
+                .filter(e -> e.getReviewedAt() != null && e.getReviewedAt().equals(e.getAdministrativeMediaRevalidatedAt()))
+                .map(AwardRegistrationEntry::getId).collect(Collectors.toSet()) : Set.of();
+        List<AwardMissingAdminResponse> missing = new ArrayList<>();
+        for (UserAccount admin : activeAdmins) {
+            List<AwardMissingVideoResponse> unscored = new ArrayList<>();
+            for (AwardRegistrationEntry entry : approved) {
+                if (!revalidated.contains(entry.getId()) && !voters.getOrDefault(entry.getId(), Set.of()).contains(admin.getId())) {
+                    AwardRegistration registration = byRegistration.get(entry.getRegistrationId());
+                    unscored.add(new AwardMissingVideoResponse(entry.getId(),
+                            registration == null ? "Inscrição indisponível" : registration.getAthleteName(),
+                            registration == null ? 0 : registration.getRegistrationNumber()));
+                }
+            }
+            if (!unscored.isEmpty()) missing.add(new AwardMissingAdminResponse(
+                    admin.getId(), admin.getName(), admin.getEmail(), unscored));
+        }
         List<String> blockers = new ArrayList<>();
         if (!published.isEmpty() && !finalistsConfirmed) {
             // Nunca reescrever uma classificacao ja homologada, sobretudo se houve votos.
@@ -100,7 +105,7 @@ public class AwardPopularReadinessService {
                 ? "MENOS_DE_QUATRO_VIDEOS_APROVADOS" : "MENOS_DE_TRES_VIDEOS_APROVADOS");
         if (activeAdmins.isEmpty()) blockers.add("NENHUM_ADMIN_ATIVO");
         if (!missing.isEmpty()) blockers.add("NOTAS_PENDENTES");
-        if (missing.isEmpty() && !approved.isEmpty() && activeAdmins.size() > 0 && approved.size() > 3) {
+        if (revalidated.isEmpty() && missing.isEmpty() && !approved.isEmpty() && activeAdmins.size() > 0 && approved.size() > 3) {
             List<AwardRegistrationEntry> ranking = new ArrayList<>(approved);
             ranking.sort((a, b) -> {
                 long sa = sums.getOrDefault(a.getId(), 0L);
