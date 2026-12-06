@@ -73,6 +73,18 @@ public class AdminAwardPopularVotingController {
         return service.schedule(editionId, request);
     }
 
+    @PostMapping("/pause")
+    public AwardPopularContextWindowResponse pause(@PathVariable UUID editionId,
+            @Valid @RequestBody AwardPopularContext context) {
+        return service.pause(editionId, context);
+    }
+
+    @PostMapping("/resume")
+    public AwardPopularContextWindowResponse resume(@PathVariable UUID editionId,
+            @Valid @RequestBody AwardPopularResumeRequest request) {
+        return service.resume(editionId, request);
+    }
+
     @PostMapping("/close")
     public AwardPopularContextWindowResponse close(@PathVariable UUID editionId,
             @Valid @RequestBody AwardPopularContext context) {

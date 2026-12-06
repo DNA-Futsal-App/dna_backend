@@ -140,6 +140,20 @@ public class AwardRegistration {
 
     public boolean isAdministrative() { return adminCreatedBy != null; }
 
+    public long getVersion() { return version; }
+
+    public void editAdministrativeIdentity(String name, String instagram, String normalized,
+                                           String newTeamId, String newTeamName) {
+        if (!isAdministrative() || status != AwardRegistrationStatus.SUBMITTED) {
+            throw new IllegalStateException("Inscrição administrativa submetida obrigatória.");
+        }
+        this.athleteName = name;
+        this.athleteInstagram = instagram;
+        this.athleteInstagramNormalized = normalized;
+        this.teamId = newTeamId;
+        this.teamName = newTeamName;
+    }
+
     public UUID getAdminCreatedBy() { return adminCreatedBy; }
 
     @PrePersist

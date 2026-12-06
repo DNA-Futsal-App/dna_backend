@@ -30,6 +30,8 @@ public class AwardPopularContextWindow {
     private Instant closesAt;
     @Column(name = "manually_closed_at")
     private Instant manuallyClosedAt;
+    @Column(name = "paused_at")
+    private Instant pausedAt;
     @Version
     private long version;
 
@@ -55,15 +57,36 @@ public class AwardPopularContextWindow {
         return new AwardPopularContext(eventId, divisionId, categoryId, gender, contestCategory);
     }
     public boolean isOpen(Instant now) {
-        return manuallyClosedAt == null && !now.isBefore(opensAt) && now.isBefore(closesAt);
+        return manuallyClosedAt == null && pausedAt == null && !now.isBefore(opensAt) && now.isBefore(closesAt);
     }
     public String statusAt(Instant now) {
-        if (manuallyClosedAt != null || !now.isBefore(closesAt)) return "CLOSED";
+        if (manuallyClosedAt != null) return "CLOSED";
+        if (pausedAt != null) return "PAUSED";
+        if (!now.isBefore(closesAt)) return "CLOSED";
         return now.isBefore(opensAt) ? "SCHEDULED" : "OPEN";
+    }
+    public void pause(Instant now) {
+        if (!isOpen(now)) throw new IllegalStateException("A votação não está aberta.");
+        pausedAt = now;
+    }
+    public void resume(Instant now, Instant newClosesAt) {
+        if (pausedAt == null || manuallyClosedAt != null) {
+            throw new IllegalStateException("A votação não está pausada.");
+        }
+        if (newClosesAt != null) {
+            if (!newClosesAt.isAfter(closesAt) || !newClosesAt.isAfter(now)) {
+                throw new IllegalArgumentException("O novo encerramento deve ser posterior ao atual e ao horário de retomada.");
+            }
+            closesAt = newClosesAt;
+        }
+        pausedAt = null;
     }
     public void close(Instant now) {
         if (manuallyClosedAt == null) manuallyClosedAt = now;
+        pausedAt = null;
     }
+    public Instant getPausedAt() { return pausedAt; }
+    public long getVersion() { return version; }
     public UUID getEditionId() { return editionId; }
     public UUID getId() { return id; }
     public Instant getOpensAt() { return opensAt; }

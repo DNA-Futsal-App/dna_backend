@@ -84,7 +84,7 @@ public class AwardPopularVotingService {
                 .stream().collect(Collectors.toMap(AwardPopularContextWindow::context, Function.identity()));
         return finalistQueries.contexts(editionId).stream()
                 .map(row -> contextResponse(row, scheduled.get(contextFrom(row))))
-                .filter(c -> c.status() != null && !"NOT_SCHEDULED".equals(c.status()))
+                .filter(c -> c.status() != null && !"NOT_SCHEDULED".equals(c.status()) && !"PAUSED".equals(c.status()))
                 .sorted(contextOrder()).toList();
     }
 
@@ -232,6 +232,40 @@ public class AwardPopularVotingService {
         return windowResponse(context, windows.saveAndFlush(window));
     }
 
+    @Transactional
+    public AwardPopularContextWindowResponse pause(UUID editionId, AwardPopularContext context) {
+        var window = lockWindow(editionId, context);
+        Instant now = clock.instant();
+        if (!window.isOpen(now)) throw Errors.conflict("AWARD_POPULAR_NOT_OPEN", "Somente votações abertas podem ser pausadas.");
+        window.pause(now);
+        return windowResponse(context, windows.saveAndFlush(window));
+    }
+
+    @Transactional
+    public AwardPopularContextWindowResponse resume(UUID editionId, AwardPopularResumeRequest request) {
+        var context = request.context();
+        var window = lockWindow(editionId, context);
+        if (!"PAUSED".equals(window.statusAt(clock.instant()))) {
+            throw Errors.conflict("AWARD_POPULAR_NOT_PAUSED", "Esta votação não está pausada.");
+        }
+        Instant now = clock.instant();
+        Instant newEnd = request.newClosesAt();
+        if (request.mode() == AwardPopularResumeRequest.Mode.EXTEND) {
+            if (newEnd == null || !newEnd.isAfter(now) || !newEnd.isAfter(window.getClosesAt())) {
+                throw Errors.badRequest("AWARD_POPULAR_END_INVALID", "Informe um encerramento futuro e posterior ao original.");
+            }
+        } else if (newEnd != null) {
+            throw Errors.badRequest("AWARD_POPULAR_END_INVALID", "Não informe nova data ao manter o prazo original.");
+        }
+        window.resume(now, newEnd);
+        return windowResponse(context, windows.saveAndFlush(window));
+    }
+
+    private AwardPopularContextWindow lockWindow(UUID editionId, AwardPopularContext c) {
+        return windows.lockForClose(editionId, c.eventId(), c.divisionId(), c.categoryId(), c.gender(), c.contestCategory())
+                .orElseThrow(() -> Errors.notFound("AWARD_POPULAR_NOT_SCHEDULED", "Não existe votação programada para este grupo."));
+    }
+
     @Transactional(readOnly = true)
     public AwardPopularBoardResponse board(UUID editionId, AwardPopularContext context) {
         // A API publica nunca entrega apuracao, inclusive depois do encerramento.
@@ -247,10 +281,13 @@ public class AwardPopularVotingService {
     private AwardPopularBoardResponse buildBoard(UUID editionId, AwardPopularContext context,
                                                   boolean administrative) {
         AwardPopularContextWindow window = requireWindow(editionId, context);
-        requireVisible(window);
+        if (!administrative) requireVisible(window);
+        else if (clock.instant().isBefore(window.getOpensAt())) {
+            throw Errors.conflict("AWARD_POPULAR_NOT_STARTED", "Esta votação ainda não começou.");
+        }
         List<FinalistData> candidates = requireFinalists(editionId, context);
         String status = window.statusAt(clock.instant());
-        boolean showResults = administrative && ("OPEN".equals(status) || "CLOSED".equals(status));
+        boolean showResults = administrative && ("OPEN".equals(status) || "CLOSED".equals(status) || "PAUSED".equals(status));
         Map<UUID, Long> counts = showResults ? tally(editionId, context) : Map.of();
         List<AwardPopularFinalistResponse> response = candidates.stream().map(candidate ->
                 new AwardPopularFinalistResponse(candidate.entry().getId(),
@@ -261,7 +298,7 @@ public class AwardPopularVotingService {
                         showResults ? counts.getOrDefault(candidate.entry().getId(), 0L) : null))
                 .toList();
         Long total = showResults ? counts.values().stream().mapToLong(Long::longValue).sum() : null;
-        return new AwardPopularBoardResponse(status, response, total);
+        return new AwardPopularBoardResponse(status, response, total, window.getVersion());
     }
 
     @Transactional(readOnly = true)
@@ -291,6 +328,10 @@ public class AwardPopularVotingService {
 
     @Transactional(readOnly = true)
     public AwardPopularVoteResponse myVote(UUID editionId, AwardPopularContext context) {
+        windows.findByEditionIdAndEventIdAndDivisionIdAndCategoryIdAndGenderAndContestCategory(
+                editionId, context.eventId(), context.divisionId(), context.categoryId(), context.gender(), context.contestCategory())
+                .filter(w -> "PAUSED".equals(w.statusAt(clock.instant())))
+                .ifPresent(this::requireVisible);
         UUID userId = currentUser.userId();
         return votes.findByEditionIdAndEventIdAndDivisionIdAndCategoryIdAndGenderAndContestCategoryAndVoterUserId(
                 editionId, context.eventId(), context.divisionId(), context.categoryId(),
@@ -306,8 +347,15 @@ public class AwardPopularVotingService {
                 context.divisionId(), context.categoryId(), context.gender(), context.contestCategory())
                 .orElseThrow(() -> Errors.conflict("AWARD_POPULAR_NOT_SCHEDULED",
                         "Esta disputa ainda não foi programada."));
+        if ("PAUSED".equals(window.statusAt(clock.instant()))) {
+            throw Errors.conflict("AWARD_POPULAR_PAUSED", "Esta votação está temporariamente pausada.");
+        }
         if (!window.isOpen(clock.instant())) {
             throw Errors.conflict("AWARD_POPULAR_VOTING_CLOSED", "Esta votação não está aberta.");
+        }
+        if ((request.windowVersion() == null && window.getVersion() > 0)
+                || (request.windowVersion() != null && request.windowVersion() != window.getVersion())) {
+            throw Errors.conflict("AWARD_POPULAR_STALE_BOARD", "A votação foi atualizada. Atualize a página antes de votar.");
         }
         List<FinalistData> group = requireFinalists(editionId, context);
         if (group.stream().noneMatch(f -> f.entry().getId().equals(request.entryId()))) {
@@ -335,7 +383,8 @@ public class AwardPopularVotingService {
                 ((Number) row[1]).longValue(), (String) row[2], ((Number) row[3]).longValue(),
                 (String) row[4], (AwardRegistrationGender) row[5], contest, contest.label(),
                 window == null ? "NOT_SCHEDULED" : window.statusAt(clock.instant()),
-                window == null ? null : window.getOpensAt(), window == null ? null : window.getClosesAt());
+                window == null ? null : window.getOpensAt(), window == null ? null : window.getClosesAt(),
+                window == null ? null : window.getVersion());
     }
     private Comparator<AwardPopularContextResponse> contextOrder() {
         return Comparator.comparingLong(AwardPopularContextResponse::eventId)
@@ -359,6 +408,9 @@ public class AwardPopularVotingService {
                 Errors.notFound("AWARD_POPULAR_NOT_SCHEDULED", "Este grupo ainda não possui votação programada."));
     }
     private void requireVisible(AwardPopularContextWindow window) {
+        if ("PAUSED".equals(window.statusAt(clock.instant()))) {
+            throw Errors.notFound("AWARD_POPULAR_PAUSED", "Esta votação está temporariamente indisponível.");
+        }
         if (clock.instant().isBefore(window.getOpensAt())) {
             throw Errors.conflict("AWARD_POPULAR_NOT_STARTED",
                     "Os vídeos dos finalistas serão exibidos depois da abertura desta votação.");
