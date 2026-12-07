@@ -96,9 +96,27 @@ class AwardPreVoteLifecycleGuardsTest {
                 AwardRegistrationGender.MALE, AwardRegistrationContestCategory.BEST_DRIBBLE))
                 .thenReturn(true);
 
-        var service = new AwardRegistrationReviewService(currentUser, users, editions,
-                editionLocks, finalists, registrations, entries, storage, mailTemplates,
-                mailOutbox, Clock.systemUTC());
+        var manualRegistrations =
+                mock(AwardManualPopularRegistrationService.class);
+
+        when(manualRegistrations
+                .canReviewInPausedDispute(registration, entry))
+                .thenReturn(false);
+
+        var service = new AwardRegistrationReviewService(
+                currentUser,
+                users,
+                editions,
+                editionLocks,
+                finalists,
+                manualRegistrations,
+                registrations,
+                entries,
+                storage,
+                mailTemplates,
+                mailOutbox,
+                Clock.systemUTC()
+        );
 
         assertThatExceptionOfType(BusinessException.class)
                 .isThrownBy(() -> service.approve(registrationId, entryId))

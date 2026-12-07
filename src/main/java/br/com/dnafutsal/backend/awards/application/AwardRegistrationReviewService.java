@@ -50,6 +50,7 @@ public class AwardRegistrationReviewService {
     private final AwardEditionRepository editions;
     private final AwardPreVoteEditionLockRepository editionLocks;
     private final AwardPreVoteFinalistRepository finalists;
+    private AwardManualPopularRegistrationService manualRegistrations;
     private final AwardRegistrationRepository registrations;
     private final AwardRegistrationEntryRepository entries;
     private final OracleAwardVideoStorage storage;
@@ -63,7 +64,7 @@ public class AwardRegistrationReviewService {
             AwardEditionRepository editions,
             AwardPreVoteEditionLockRepository editionLocks,
             AwardPreVoteFinalistRepository finalists,
-            AwardRegistrationRepository registrations,
+            AwardManualPopularRegistrationService manualRegistrations, AwardRegistrationRepository registrations,
             AwardRegistrationEntryRepository entries,
             OracleAwardVideoStorage storage,
             MailTemplateFactory mailTemplates,
@@ -75,6 +76,7 @@ public class AwardRegistrationReviewService {
         this.editions = editions;
         this.editionLocks = editionLocks;
         this.finalists = finalists;
+        this.manualRegistrations = manualRegistrations;
         this.registrations = registrations;
         this.entries = entries;
         this.storage = storage;
@@ -365,7 +367,8 @@ public class AwardRegistrationReviewService {
 
         if (finalists.existsByEditionIdAndEventIdAndDivisionIdAndCategoryIdAndGenderAndContestCategory(
                 registration.getEditionId(), registration.getEventId(), registration.getDivisionId(),
-                registration.getCategoryId(), registration.getGender(), entry.getContestCategory())) {
+                registration.getCategoryId(), registration.getGender(), entry.getContestCategory())
+                && !manualRegistrations.canReviewInPausedDispute(registration, entry)) {
             throw Errors.conflict("AWARD_PRE_VOTE_ALREADY_FINALIZED",
                     "Não é possível revisar um grupo com finalistas já confirmados.");
         }

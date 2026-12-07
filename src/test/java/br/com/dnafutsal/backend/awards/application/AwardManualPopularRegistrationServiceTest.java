@@ -50,8 +50,7 @@ class AwardManualPopularRegistrationServiceTest {
         when(admin.getStatus()).thenReturn(UserStatus.ACTIVE);
         when(locks.lockEdition(editionId)).thenReturn(Optional.of(edition));
         when(edition.getSeason()).thenReturn(2026);
-        when(windows.findByEditionIdAndEventIdAndDivisionIdAndCategoryIdAndGenderAndContestCategory(
-                editionId, 908, 3, 1, gender, contest)).thenReturn(Optional.empty());
+        when(windows.lockForClose(editionId, 908, 3, 1, gender, contest)).thenReturn(Optional.empty());
         when(catalog.divisions(2026, gender.catalogTitle())).thenReturn(List.of(new CatalogItemView(3, "A1")));
         when(catalog.categories(2026, gender.catalogTitle(), 3)).thenReturn(List.of(new CatalogCategoryView(1, "Sub-7", 908)));
         when(catalog.teams(908)).thenReturn(List.of(new TeamView("123", "Clube", "Clube", null)));
@@ -67,9 +66,10 @@ class AwardManualPopularRegistrationServiceTest {
     }
 
     @Test
-    void blocksAnyExistingWindowBeforeWriting() {
-        when(windows.findByEditionIdAndEventIdAndDivisionIdAndCategoryIdAndGenderAndContestCategory(
-                editionId, 908, 3, 1, gender, contest)).thenReturn(Optional.of(mock(AwardPopularContextWindow.class)));
+    void blocksOpenWindowBeforeWriting() {
+        var window = new AwardPopularContextWindow(editionId, context,
+                clock.instant().minusSeconds(60), clock.instant().plusSeconds(60));
+        when(windows.lockForClose(editionId, 908, 3, 1, gender, contest)).thenReturn(Optional.of(window));
         assertThrows(BusinessException.class, () -> service.register(editionId, request()));
         verify(registrations, never()).saveAndFlush(any());
         verify(entries, never()).saveAndFlush(any());
@@ -139,10 +139,67 @@ class AwardManualPopularRegistrationServiceTest {
 
     @Test
     void uploadCannotBeAddedToScheduledDispute() {
-        when(windows.findByEditionIdAndEventIdAndDivisionIdAndCategoryIdAndGenderAndContestCategory(
-                editionId, 908, 3, 1, gender, contest)).thenReturn(Optional.of(mock(AwardPopularContextWindow.class)));
+        var window = new AwardPopularContextWindow(editionId, context,
+                clock.instant().plusSeconds(60), clock.instant().plusSeconds(120));
+        when(windows.lockForClose(editionId, 908, 3, 1, gender, contest)).thenReturn(Optional.of(window));
         assertThrows(BusinessException.class, () -> service.registerUpload(editionId, request()));
         verifyNoInteractions(entries);
+    }
+
+    private AwardPopularContextWindow pausedWindow() {
+        var window = new AwardPopularContextWindow(editionId, context,
+                clock.instant().minusSeconds(120), clock.instant().minusSeconds(30));
+        window.pause(clock.instant().minusSeconds(60));
+        return window;
+    }
+
+    @Test
+    void pausedDisputeAllowsLinkDespitePublishedFinalistsAndExpiredOriginalDeadline() {
+        var window = pausedWindow();
+        when(windows.lockForClose(editionId, 908, 3, 1, gender, contest)).thenReturn(Optional.of(window));
+        when(finalists.existsByEditionIdAndEventIdAndDivisionIdAndCategoryIdAndGenderAndContestCategory(
+                editionId, 908, 3, 1, gender, contest)).thenReturn(true);
+        assertNotNull(service.register(editionId, request()).entryId());
+        assertEquals("PAUSED", window.statusAt(clock.instant()));
+        verify(entries).saveAndFlush(any(AwardRegistrationEntry.class));
+        verify(finalists, never()).save(any(AwardPreVoteFinalist.class));
+    }
+
+    @Test
+    void pausedDisputeAllowsUploadAndOptions() {
+        var window = pausedWindow();
+        when(windows.findByEditionIdAndEventIdAndDivisionIdAndCategoryIdAndGenderAndContestCategory(
+                editionId, 908, 3, 1, gender, contest)).thenReturn(Optional.of(window));
+        when(windows.lockForClose(editionId, 908, 3, 1, gender, contest)).thenReturn(Optional.of(window));
+        assertNull(service.blocker(editionId, context));
+        assertNotNull(service.registerUpload(editionId, request()).entryId());
+        assertEquals("PAUSED", window.statusAt(clock.instant()));
+    }
+
+    @Test
+    void closedDisputeStillBlocksNewRegistration() {
+        var window = pausedWindow();
+        window.close(clock.instant());
+        when(windows.lockForClose(editionId, 908, 3, 1, gender, contest)).thenReturn(Optional.of(window));
+        assertThrows(BusinessException.class, () -> service.register(editionId, request()));
+        verifyNoInteractions(entries);
+    }
+
+    @Test
+    void pausedReviewAllowsAdministrativeNonFinalistButNotPublishedFinalistOrResumedDispute() {
+        var window = pausedWindow();
+        var registration = AwardRegistration.administrative(50, editionId, adminId, "Atleta Teste", "@atleta", "atleta",
+                908, 3, "A1", 1, "Sub-7", "123", "Clube", gender);
+        var entry = new AwardRegistrationEntry(registration.getId(), contest, AwardRegistrationMediaSource.UPLOAD, null);
+        when(windows.lockForClose(editionId, 908, 3, 1, gender, contest)).thenReturn(Optional.of(window));
+        assertTrue(service.canReviewInPausedDispute(registration, entry));
+        var finalist = mock(AwardPreVoteFinalist.class);
+        when(finalist.getEntryId()).thenReturn(entry.getId());
+        when(finalists.findByEditionIdAndEventIdAndDivisionIdAndCategoryIdAndGenderAndContestCategoryOrderByRankAsc(
+                editionId, 908, 3, 1, gender, contest)).thenReturn(List.of(finalist));
+        assertFalse(service.canReviewInPausedDispute(registration, entry));
+        window.resume(clock.instant(), clock.instant().plusSeconds(60));
+        assertFalse(service.canReviewInPausedDispute(registration, entry));
     }
 
     @Test

@@ -139,7 +139,7 @@ class AwardManualPopularUploadServiceTest {
     @Test
     void completeRechecksPublishedContext() {
         UUID attempt = pendingAttempt();
-        when(manual.blocker(editionId, context)).thenReturn("Votação programada");
+        when(manual.blockerForWrite(editionId, context)).thenReturn("Votação programada");
         assertThrows(BusinessException.class, () -> service.complete(editionId, registration.getId(), entry.getId(), attempt));
         verifyNoInteractions(storage, processing);
     }

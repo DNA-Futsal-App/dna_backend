@@ -110,7 +110,7 @@ public class AwardManualPopularRegistrationService {
         var edition = locks.lockEdition(editionId).orElseThrow(() ->
                 Errors.notFound("AWARD_EDITION_NOT_FOUND", "Edição não encontrada."));
         var context = request.context();
-        String reason = blocker(editionId, context);
+        String reason = blockerForWrite(editionId, context);
         if (reason != null) throw Errors.conflict("AWARD_MANUAL_REGISTRATION_LOCKED", reason);
         if (!request.confirmed()) throw Errors.badRequest("AWARD_MANUAL_CONFIRMATION_REQUIRED",
                 "Confirme a autorização do responsável e a revisão do vídeo.");
@@ -168,15 +168,38 @@ public class AwardManualPopularRegistrationService {
     }
 
     String blocker(UUID editionId, AwardPopularContext c) {
-        if (windows.findByEditionIdAndEventIdAndDivisionIdAndCategoryIdAndGenderAndContestCategory(
-                editionId, c.eventId(), c.divisionId(), c.categoryId(), c.gender(), c.contestCategory()).isPresent()) {
-            return "Esta modalidade já foi programada, aberta ou encerrada.";
+        return blocker(editionId, c, windows.findByEditionIdAndEventIdAndDivisionIdAndCategoryIdAndGenderAndContestCategory(
+                editionId, c.eventId(), c.divisionId(), c.categoryId(), c.gender(), c.contestCategory()));
+    }
+
+    // Call only inside a write transaction holding the edition lock.
+    String blockerForWrite(UUID editionId, AwardPopularContext c) {
+        return blocker(editionId, c, windows.lockForClose(
+                editionId, c.eventId(), c.divisionId(), c.categoryId(), c.gender(), c.contestCategory()));
+    }
+
+    private String blocker(UUID editionId, AwardPopularContext c, Optional<AwardPopularContextWindow> window) {
+        if (window.isPresent()) {
+            return "PAUSED".equals(window.get().statusAt(clock.instant())) ? null
+                    : "Esta modalidade já foi programada, aberta ou encerrada. Pause a votação aberta para cadastrar um atleta.";
         }
         if (finalists.existsByEditionIdAndEventIdAndDivisionIdAndCategoryIdAndGenderAndContestCategory(
                 editionId, c.eventId(), c.divisionId(), c.categoryId(), c.gender(), c.contestCategory())) {
             return "Esta modalidade já possui finalistas homologados.";
         }
         return null;
+    }
+
+    // A published finalist must never be re-reviewed through the ordinary review endpoint.
+    // Only a non-finalist administrative entry can be reviewed while its dispute is paused.
+    boolean canReviewInPausedDispute(AwardRegistration r, AwardRegistrationEntry entry) {
+        if (!r.isAdministrative() || !r.getId().equals(entry.getRegistrationId())) return false;
+        var window = windows.lockForClose(r.getEditionId(), r.getEventId(), r.getDivisionId(),
+                r.getCategoryId(), r.getGender(), entry.getContestCategory());
+        if (window.isEmpty() || !"PAUSED".equals(window.get().statusAt(clock.instant()))) return false;
+        return finalists.findByEditionIdAndEventIdAndDivisionIdAndCategoryIdAndGenderAndContestCategoryOrderByRankAsc(
+                r.getEditionId(), r.getEventId(), r.getDivisionId(), r.getCategoryId(), r.getGender(),
+                entry.getContestCategory()).stream().noneMatch(f -> f.getEntryId().equals(entry.getId()));
     }
 
     private CatalogItemView requireDivision(AwardEdition edition, AwardRegistrationGender gender, long id) {

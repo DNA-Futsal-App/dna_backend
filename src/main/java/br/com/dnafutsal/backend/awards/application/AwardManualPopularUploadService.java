@@ -107,7 +107,7 @@ public class AwardManualPopularUploadService {
         locks.lockEdition(editionId).orElseThrow(() -> Errors.notFound("AWARD_EDITION_NOT_FOUND", "Edição não encontrada."));
         var entry = entry(registrationId, entryId);
         requireUpload(entry);
-        String reason = manual.blocker(editionId, new AwardPopularContext(registration.getEventId(),
+        String reason = manual.blockerForWrite(editionId, new AwardPopularContext(registration.getEventId(),
                 registration.getDivisionId(), registration.getCategoryId(), registration.getGender(), entry.getContestCategory()));
         if (reason != null) throw Errors.conflict("AWARD_MANUAL_REGISTRATION_LOCKED", reason);
         if (entry.getMediaStatus() == AwardRegistrationMediaStatus.READY) return status(entry);
