@@ -21,8 +21,9 @@ public class AdminAwardAdministrativeRegistrationEditController {
     @GetMapping
     public AwardAdministrativeRegistrationEditService.Listing list(@PathVariable UUID editionId,
             @RequestParam(defaultValue="") @Size(max=150) String q,
-            @RequestParam(defaultValue="0") @Min(0) int page) {
-        return service.list(editionId,q,page);
+            @RequestParam(defaultValue="0") @Min(0) int page,
+            @RequestParam(name="pausedOnly", defaultValue="false") boolean pausedOnly) {
+        return service.list(editionId,q,page,pausedOnly);
     }
     @GetMapping("/{id}/teams")
     public List<TeamView> teams(@PathVariable UUID editionId, @PathVariable UUID id) {

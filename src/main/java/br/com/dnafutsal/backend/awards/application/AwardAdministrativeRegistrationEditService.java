@@ -85,9 +85,17 @@ public class AwardAdministrativeRegistrationEditService {
     }
     @Transactional(readOnly = true)
     public Listing list(UUID editionId, String q, int page) {
+        return list(editionId, q, page, false);
+    }
+    @Transactional(readOnly = true)
+    public Listing list(UUID editionId, String q, int page, boolean pausedOnly) {
         admin();
-        var rows = registrations.findAdministrativeForEdit(editionId, AwardRegistrationStatus.SUBMITTED,
-                q.trim(), PageRequest.of(page, 10, Sort.by("athleteName", "id")));
+        var pageable = PageRequest.of(page, 10, Sort.by("athleteName", "id"));
+        var rows = pausedOnly
+                ? registrations.findAdministrativeForEditPaused(editionId, AwardRegistrationStatus.SUBMITTED,
+                        q.trim(), pageable)
+                : registrations.findAdministrativeForEdit(editionId, AwardRegistrationStatus.SUBMITTED,
+                        q.trim(), pageable);
         return new Listing(rows.map(this::item).getContent(), rows.getTotalPages());
     }
     @Transactional(readOnly = true)

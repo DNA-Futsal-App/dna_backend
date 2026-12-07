@@ -24,6 +24,31 @@ public interface AwardRegistrationRepository
     Page<AwardRegistration> findAdministrativeForEdit(@Param("editionId") UUID editionId,
             @Param("status") AwardRegistrationStatus status, @Param("q") String q, Pageable pageable);
 
+    // EXISTS filters before pagination and never duplicates a registration with multiple paused modalities.
+    // As in statusAt(), a paused window stays PAUSED past closesAt until resumed or manually closed.
+    @Query("""
+            select r from AwardRegistration r
+            where r.editionId = :editionId and r.adminCreatedBy is not null
+              and r.status = :status and (lower(r.athleteName) like lower(concat('%', :q, '%'))
+                or lower(r.athleteInstagram) like lower(concat('%', :q, '%'))
+                or lower(r.teamName) like lower(concat('%', :q, '%')))
+              and exists (
+                    select e.id from AwardRegistrationEntry e
+                    where e.registrationId = r.id and exists (
+                        select w.id from AwardPopularContextWindow w
+                        where w.editionId = r.editionId
+                          and w.eventId = r.eventId
+                          and w.divisionId = r.divisionId
+                          and w.categoryId = r.categoryId
+                          and w.gender = r.gender
+                          and w.contestCategory = e.contestCategory
+                          and w.pausedAt is not null and w.manuallyClosedAt is null
+                    )
+              )
+            """)
+    Page<AwardRegistration> findAdministrativeForEditPaused(@Param("editionId") UUID editionId,
+            @Param("status") AwardRegistrationStatus status, @Param("q") String q, Pageable pageable);
+
     Optional<AwardRegistration> findByEditionIdAndAthleteInstagramNormalized(UUID editionId, String athleteInstagramNormalized);
 
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
