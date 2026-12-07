@@ -15,5 +15,6 @@ public record AwardPreVoteEntryResponse(
         int scoresCount,
         Double average,
         Integer myScore,
-        Integer finalistRank
+        Integer finalistRank,
+        boolean canScore
 ) {}

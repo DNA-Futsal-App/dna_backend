@@ -277,6 +277,7 @@ public class AwardRegistrationEntry {
     }
 
     public long getVersion() { return version; }
+    public Instant getCreatedAt() { return createdAt; }
 
     public Instant getAdministrativeMediaRevalidatedAt() { return administrativeMediaRevalidatedAt; }
 

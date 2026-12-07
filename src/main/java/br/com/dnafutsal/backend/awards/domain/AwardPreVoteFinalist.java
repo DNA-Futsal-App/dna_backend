@@ -69,5 +69,6 @@ public class AwardPreVoteFinalist {
     public UUID getEntryId() { return entryId; }
     public short getRank() { return rank; }
     public Instant getApprovedAt() { return approvedAt; }
+    public Instant getFinalizedAt() { return finalizedAt; }
     public void setApprovedAt(Instant approvedAt) { this.approvedAt = approvedAt; }
 }

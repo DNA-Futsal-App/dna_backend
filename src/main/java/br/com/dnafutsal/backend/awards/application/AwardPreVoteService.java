@@ -13,6 +13,7 @@ import br.com.dnafutsal.backend.awards.domain.AwardRegistrationMediaStatus;
 import br.com.dnafutsal.backend.awards.domain.AwardRegistrationReviewStatus;
 import br.com.dnafutsal.backend.awards.domain.AwardRegistrationStatus;
 import br.com.dnafutsal.backend.awards.infrastructure.AwardEditionRepository;
+import br.com.dnafutsal.backend.awards.infrastructure.AwardPopularContextWindowRepository;
 import br.com.dnafutsal.backend.awards.infrastructure.AwardPreVoteEditionLockRepository;
 import br.com.dnafutsal.backend.awards.infrastructure.AwardPreVoteFinalistRepository;
 import br.com.dnafutsal.backend.awards.infrastructure.AwardPreVoteTieDecisionRepository;
@@ -45,6 +46,7 @@ public class AwardPreVoteService {
     private final AwardPreVoteQueryRepository queries;
     private final AwardPreVoteScoreRepository scores;
     private final AwardPreVoteFinalistRepository finalists;
+    private final AwardPopularContextWindowRepository windows;
     private final AwardPreVoteTieDecisionRepository tieDecisions;
     private final AwardPopularReadinessService readiness;
     private final Clock clock;
@@ -59,7 +61,8 @@ public class AwardPreVoteService {
                                AwardPreVoteFinalistRepository finalists,
                                AwardPreVoteTieDecisionRepository tieDecisions,
                                AwardPopularReadinessService readiness, Clock clock,
-                               AwardRegistrationReopeningService reopenings) {
+                               AwardRegistrationReopeningService reopenings,
+                               AwardPopularContextWindowRepository windows) {
         this.currentUser = currentUser;
         this.editions = editions;
         this.editionLocks = editionLocks;
@@ -72,6 +75,7 @@ public class AwardPreVoteService {
         this.readiness = readiness;
         this.clock = clock;
         this.reopenings = reopenings;
+        this.windows = Objects.requireNonNull(windows);
     }
 
     @Transactional(readOnly = true)
@@ -163,11 +167,14 @@ public class AwardPreVoteService {
         if (!editionId.equals(registration.getEditionId())
                 || registration.getStatus() != AwardRegistrationStatus.SUBMITTED
                 || entry.getReviewStatus() != AwardRegistrationReviewStatus.APPROVED
-                || entry.getMediaStatus() != AwardRegistrationMediaStatus.READY) {
+                || entry.getMediaStatus() != AwardRegistrationMediaStatus.READY
+                || entry.getReviewedAt() == null) {
             throw Errors.conflict("AWARD_PRE_VOTE_NOT_ELIGIBLE", "Somente vídeos aprovados e prontos podem receber notas.");
         }
         AwardPreVoteContextRequest context = contextOf(registration, entry);
-        if (!loadFinalists(editionId, context).isEmpty()) {
+        List<AwardPreVoteFinalist> published = loadFinalists(editionId, context);
+        if (!published.isEmpty() && !canScoreLateCandidate(registration, entry, published,
+                isPaused(editionId, context, true))) {
             throw Errors.conflict("AWARD_PRE_VOTE_ALREADY_FINALIZED", "Este grupo de finalistas já foi publicado.");
         }
         AwardPreVoteScore saved = scores.findByEntryIdAndAdminUserIdAndApprovalAt(
@@ -238,6 +245,7 @@ public class AwardPreVoteService {
     private AwardPreVoteBoardResponse buildBoard(AwardEdition edition, AwardPreVoteContextRequest context, UUID adminId) {
         List<RatedEntry> ranking = ranking(edition.getId(), context);
         List<AwardPreVoteFinalist> published = loadFinalists(edition.getId(), context);
+        boolean paused = !published.isEmpty() && isPaused(edition.getId(), context, false);
         Map<UUID, Integer> finalRanks = published.stream()
                 .collect(Collectors.toMap(AwardPreVoteFinalist::getEntryId, v -> (int) v.getRank()));
         Map<UUID, AwardRegistration> registrationMap = registrations.findAllById(
@@ -257,7 +265,9 @@ public class AwardPreVoteService {
                     registration.getAthleteInstagram(), registration.getTeamName(),
                     item.entry().getSourceType(), item.entry().getExternalUrl(),
                     item.count(), published.isEmpty() || item.count() == 0 ? null : (double) item.sum() / item.count(),
-                    mine, finalRanks.get(item.entry().getId()));
+                    mine, finalRanks.get(item.entry().getId()),
+                    item.entry().getReviewedAt() != null && (published.isEmpty()
+                            || canScoreLateCandidate(registration, item.entry(), published, paused)));
         }).toList();
         long pending = countPending(edition.getId(), context);
         int fullyScored = (int) ranking.stream().filter(r -> r.count() > 0).count();
@@ -272,6 +282,28 @@ public class AwardPreVoteService {
                 && ranking.size() >= (fourAllowed ? 4 : 3) && completePanel(ranking) && cutoffValid;
         return new AwardPreVoteBoardResponse(mapped, pending, ranking.size(), fullyScored,
                 panel, edition.isRegistrationsOpen(), !published.isEmpty(), ready);
+    }
+
+    private boolean isPaused(UUID editionId, AwardPreVoteContextRequest c, boolean lock) {
+        var window = lock
+                ? windows.lockForClose(editionId, c.eventId(), c.divisionId(), c.categoryId(), c.gender(), c.contestCategory())
+                : windows.findByEditionIdAndEventIdAndDivisionIdAndCategoryIdAndGenderAndContestCategory(
+                        editionId, c.eventId(), c.divisionId(), c.categoryId(), c.gender(), c.contestCategory());
+        return window.map(w -> "PAUSED".equals(w.statusAt(clock.instant()))).orElse(false);
+    }
+
+    // Only new administrative entries, created after the entire original finalist snapshot.
+    // Existing candidates (including non-finalists) retain their frozen evaluations.
+    static boolean canScoreLateCandidate(AwardRegistration registration, AwardRegistrationEntry entry,
+                                         List<AwardPreVoteFinalist> published, boolean paused) {
+        if (!paused || published.isEmpty() || !registration.isAdministrative()
+                || !Objects.equals(registration.getId(), entry.getRegistrationId())
+                || registration.getStatus() != AwardRegistrationStatus.SUBMITTED
+                || entry.getReviewStatus() != AwardRegistrationReviewStatus.APPROVED
+                || entry.getMediaStatus() != AwardRegistrationMediaStatus.READY
+                || entry.getReviewedAt() == null || entry.getCreatedAt() == null) return false;
+        return published.stream().allMatch(f -> !Objects.equals(f.getEntryId(), entry.getId())
+                && f.getFinalizedAt() != null && entry.getCreatedAt().isAfter(f.getFinalizedAt()));
     }
 
     private List<RatedEntry> ranking(UUID editionId, AwardPreVoteContextRequest context) {
