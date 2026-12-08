@@ -67,13 +67,17 @@ public class AwardPopularReadinessService {
         var decisionContext = new AwardPreVoteContextRequest(context.eventId(), context.divisionId(),
                 context.categoryId(), context.gender(), context.contestCategory());
         var decision = tieDecisions.find(editionId, decisionContext);
-        int target = decision.map(AwardPreVoteTieDecisionRepository.Decision::finalistCount)
+        boolean twoAuthorized = finalists.allowsTwoFinalists(editionId, context.eventId(), context.divisionId(),
+                context.categoryId(), context.gender().name(), context.contestCategory().name());
+        int target = twoAuthorized ? 2 : decision.map(AwardPreVoteTieDecisionRepository.Decision::finalistCount)
                 .orElse(fourAllowed ? 4 : 3);
         List<AwardPreVoteFinalist> published = finalists.finalists(editionId, context.eventId(),
                 context.divisionId(), context.categoryId(), context.gender(), context.contestCategory());
         boolean finalistsConfirmed = published.size() == target;
         for (int i = 0; i < published.size(); i++) {
-            if (published.get(i).getRank() != i + 1) finalistsConfirmed = false;
+            int rank = published.get(i).getRank();
+            if (twoAuthorized ? (rank < 1 || rank > 4 || (i > 0 && rank <= published.get(i - 1).getRank()))
+                    : rank != i + 1) finalistsConfirmed = false;
         }
         // Administrative revalidation preserves a previously homologated rank. It does not create or
         // modify jury scores. Before homologation the new approval still requires all new scores.
@@ -101,11 +105,11 @@ public class AwardPopularReadinessService {
         }
         if (edition.isRegistrationsOpen()) blockers.add("INSCRICOES_ABERTAS");
         if (pending > 0) blockers.add("REVISOES_PENDENTES");
-        if (approved.size() < target) blockers.add(target == 4
-                ? "MENOS_DE_QUATRO_VIDEOS_APROVADOS" : "MENOS_DE_TRES_VIDEOS_APROVADOS");
+        if (approved.size() < target) blockers.add(target == 2 ? "MENOS_DE_DOIS_VIDEOS_APROVADOS"
+                : target == 4 ? "MENOS_DE_QUATRO_VIDEOS_APROVADOS" : "MENOS_DE_TRES_VIDEOS_APROVADOS");
         if (activeAdmins.isEmpty()) blockers.add("NENHUM_ADMIN_ATIVO");
         if (!missing.isEmpty()) blockers.add("NOTAS_PENDENTES");
-        if (revalidated.isEmpty() && missing.isEmpty() && !approved.isEmpty() && activeAdmins.size() > 0 && approved.size() > 3) {
+        if (!twoAuthorized && revalidated.isEmpty() && missing.isEmpty() && !approved.isEmpty() && activeAdmins.size() > 0 && approved.size() > 3) {
             List<AwardRegistrationEntry> ranking = new ArrayList<>(approved);
             ranking.sort((a, b) -> {
                 long sa = sums.getOrDefault(a.getId(), 0L);

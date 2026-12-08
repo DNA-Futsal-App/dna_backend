@@ -243,6 +243,8 @@ public class AwardPopularVotingService {
 
     @Transactional
     public AwardPopularContextWindowResponse resume(UUID editionId, AwardPopularResumeRequest request) {
+        editionLocks.lockEdition(editionId).orElseThrow(() ->
+                Errors.notFound("AWARD_EDITION_NOT_FOUND", "Edição não encontrada."));
         var context = request.context();
         var window = lockWindow(editionId, context);
         if (!"PAUSED".equals(window.statusAt(clock.instant()))) {
@@ -257,7 +259,9 @@ public class AwardPopularVotingService {
         } else if (newEnd != null) {
             throw Errors.badRequest("AWARD_POPULAR_END_INVALID", "Não informe nova data ao manter o prazo original.");
         }
-        window.resume(now, newEnd);
+        // Validate the existing roster; never remove candidates or transfer votes on resume.
+        requireFinalists(editionId, context, request.allowTwoFinalists());
+        window.resume(now, newEnd, request.allowTwoFinalists());
         return windowResponse(context, windows.saveAndFlush(window));
     }
 
@@ -285,7 +289,7 @@ public class AwardPopularVotingService {
         else if (clock.instant().isBefore(window.getOpensAt())) {
             throw Errors.conflict("AWARD_POPULAR_NOT_STARTED", "Esta votação ainda não começou.");
         }
-        List<FinalistData> candidates = requireFinalists(editionId, context);
+        List<FinalistData> candidates = requireFinalists(editionId, context, window.isTwoFinalistsAuthorized());
         String status = window.statusAt(clock.instant());
         boolean showResults = administrative && ("OPEN".equals(status) || "CLOSED".equals(status) || "PAUSED".equals(status));
         Map<UUID, Long> counts = showResults ? tally(editionId, context) : Map.of();
@@ -311,8 +315,9 @@ public class AwardPopularVotingService {
             throw Errors.notFound("AWARD_POPULAR_MEDIA_NOT_FOUND", "Vídeo não encontrado nesta edição.");
         }
         AwardPopularContext context = contextOf(registration, entry);
-        requireVisible(requireWindow(editionId, context));
-        List<FinalistData> group = requireFinalists(editionId, context);
+        AwardPopularContextWindow window = requireWindow(editionId, context);
+        requireVisible(window);
+        List<FinalistData> group = requireFinalists(editionId, context, window.isTwoFinalistsAuthorized());
         if (group.stream().noneMatch(f -> f.entry().getId().equals(entryId))) {
             throw Errors.notFound("AWARD_POPULAR_NOT_FINALIST", "Este vídeo não pertence ao Top 3.");
         }
@@ -357,7 +362,7 @@ public class AwardPopularVotingService {
                 || (request.windowVersion() != null && request.windowVersion() != window.getVersion())) {
             throw Errors.conflict("AWARD_POPULAR_STALE_BOARD", "A votação foi atualizada. Atualize a página antes de votar.");
         }
-        List<FinalistData> group = requireFinalists(editionId, context);
+        List<FinalistData> group = requireFinalists(editionId, context, window.isTwoFinalistsAuthorized());
         if (group.stream().noneMatch(f -> f.entry().getId().equals(request.entryId()))) {
             throw Errors.badRequest("AWARD_POPULAR_INVALID_FINALIST", "Escolha um dos finalistas desta disputa.");
         }
@@ -425,6 +430,10 @@ public class AwardPopularVotingService {
                 Errors.notFound("AWARD_EDITION_NOT_FOUND", "Edição não encontrada."));
     }
     private List<FinalistData> requireFinalists(UUID editionId, AwardPopularContext context) {
+        return requireFinalists(editionId, context, false);
+    }
+
+    private List<FinalistData> requireFinalists(UUID editionId, AwardPopularContext context, boolean twoAuthorized) {
         List<AwardPreVoteFinalist> published = finalistQueries.finalists(editionId, context.eventId(),
                 context.divisionId(), context.categoryId(), context.gender(), context.contestCategory());
         boolean fourAllowed = finalistQueries.allowsFourFinalists(editionId, context.eventId(),
@@ -432,13 +441,17 @@ public class AwardPopularVotingService {
         // A decisao por disputa (V34) prevalece; a excecao historica (V23/V24) continua suportada.
         Number decidedCount = finalistQueries.decidedFinalistCount(editionId, context.eventId(),
                 context.divisionId(), context.categoryId(), context.gender().name(), context.contestCategory().name());
-        int target = decidedCount != null ? decidedCount.intValue() : (fourAllowed ? 4 : 3);
+        int target = twoAuthorized ? 2 : (decidedCount != null ? decidedCount.intValue() : (fourAllowed ? 4 : 3));
         if (published.size() != target) {
             throw Errors.notFound("AWARD_POPULAR_FINALISTS_UNAVAILABLE",
-                    "Esta disputa ainda não possui o número correto de finalistas confirmados.");
+                    twoAuthorized ? "A retomada excepcional exige exatamente dois finalistas confirmados."
+                            : "Esta disputa ainda não possui o número correto de finalistas confirmados.");
         }
         for (int i = 0; i < published.size(); i++) {
-            if (published.get(i).getRank() != i + 1) {
+            int rank = published.get(i).getRank();
+            // In a reduced roster, retain the original homologated ranks (including gaps).
+            if (twoAuthorized ? (rank < 1 || rank > 4 || (i > 0 && rank <= published.get(i - 1).getRank()))
+                    : rank != i + 1) {
                 throw Errors.conflict("AWARD_POPULAR_FINALIST_RANK_INVALID",
                         "A classificação publicada possui posições inconsistentes.");
             }

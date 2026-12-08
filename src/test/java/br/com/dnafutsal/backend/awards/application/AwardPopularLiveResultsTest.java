@@ -2,6 +2,8 @@ package br.com.dnafutsal.backend.awards.application;
 
 import br.com.dnafutsal.backend.awards.api.AwardPopularContext;
 import br.com.dnafutsal.backend.awards.api.AwardPopularBoardResponse;
+import br.com.dnafutsal.backend.awards.api.AwardPopularResumeRequest;
+import br.com.dnafutsal.backend.awards.api.AwardPopularVoteRequest;
 import br.com.dnafutsal.backend.awards.domain.*;
 import br.com.dnafutsal.backend.awards.infrastructure.*;
 import br.com.dnafutsal.backend.common.BusinessException;
@@ -33,13 +35,15 @@ class AwardPopularLiveResultsTest {
     private final AwardRegistrationEntryRepository entries = mock(AwardRegistrationEntryRepository.class);
     private final AwardRegistrationRepository registrations = mock(AwardRegistrationRepository.class);
     private final List<UUID> entryIds = new ArrayList<>();
+    private final AwardPreVoteEditionLockRepository locks = mock(AwardPreVoteEditionLockRepository.class);
+    private final CurrentUserService currentUser = mock(CurrentUserService.class);
 
     private AwardPopularVotingService service() {
         return new AwardPopularVotingService(mock(AwardEditionRepository.class),
-                mock(AwardPreVoteEditionLockRepository.class), windows, finalists,
+                locks, windows, finalists,
                 mock(AwardPreVoteQueryRepository.class), mock(AwardPopularReadinessService.class),
                 mock(AwardPreVoteService.class), votes, entries, registrations,
-                mock(CurrentUserService.class), mock(OracleAwardVideoStorage.class),
+                currentUser, mock(OracleAwardVideoStorage.class),
                 Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
@@ -102,6 +106,83 @@ class AwardPopularLiveResultsTest {
                 .thenReturn(List.<Object[]>of(
                         new Object[]{entryIds.get(0), 7L},
                         new Object[]{entryIds.get(1), 4L}));
+    }
+
+    private AwardPopularContextWindow preparePausedRoster(int count) {
+        stubContext(NOW.minusSeconds(3600), NOW.plusSeconds(3600), count);
+        var window = windows.findByEditionIdAndEventIdAndDivisionIdAndCategoryIdAndGenderAndContestCategory(
+                editionId, CONTEXT.eventId(), CONTEXT.divisionId(), CONTEXT.categoryId(),
+                CONTEXT.gender(), CONTEXT.contestCategory()).orElseThrow();
+        window.pause(NOW.minusSeconds(60));
+        when(locks.lockEdition(editionId)).thenReturn(Optional.of(mock(AwardEdition.class)));
+        when(windows.lockForClose(editionId, CONTEXT.eventId(), CONTEXT.divisionId(), CONTEXT.categoryId(),
+                CONTEXT.gender(), CONTEXT.contestCategory())).thenReturn(Optional.of(window));
+        when(windows.saveAndFlush(window)).thenReturn(window);
+        return window;
+    }
+
+    @Test
+    void authorizedTwoFinalistResumePreservesVotesAndAcceptsNewVotes() {
+        var window = preparePausedRoster(2);
+        var published = finalists.finalists(editionId, CONTEXT.eventId(), CONTEXT.divisionId(),
+                CONTEXT.categoryId(), CONTEXT.gender(), CONTEXT.contestCategory());
+        when(published.get(1).getRank()).thenReturn((short) 3);
+        var service = service();
+        var result = service.resume(editionId, new AwardPopularResumeRequest(CONTEXT,
+                AwardPopularResumeRequest.Mode.KEEP, null, true));
+        assertEquals("OPEN", result.status());
+        assertTrue(window.isTwoFinalistsAuthorized());
+        verifyNoInteractions(votes);
+        stubVotes();
+        assertEquals(2, service.board(editionId, CONTEXT).finalists().size());
+        assertNull(service.board(editionId, CONTEXT).totalVotes());
+        assertEquals(11L, service.adminResults(editionId, CONTEXT).totalVotes());
+        assertEquals(List.of(7L, 4L), service.adminResults(editionId, CONTEXT).finalists().stream()
+                .map(f -> f.votes()).toList());
+
+        UUID voter = UUID.randomUUID();
+        when(currentUser.userId()).thenReturn(voter);
+        when(windows.lockForVote(editionId, CONTEXT.eventId(), CONTEXT.divisionId(), CONTEXT.categoryId(),
+                CONTEXT.gender(), CONTEXT.contestCategory())).thenReturn(Optional.of(window));
+        when(votes.insertIfAbsent(any(), eq(editionId), eq(CONTEXT.eventId()), eq(CONTEXT.divisionId()),
+                eq(CONTEXT.categoryId()), eq(CONTEXT.gender().name()), eq(CONTEXT.contestCategory().name()),
+                eq(entryIds.get(0)), eq(voter))).thenReturn(1, 0);
+        var request = new AwardPopularVoteRequest(CONTEXT, entryIds.get(0), window.getVersion());
+        assertEquals("VOTED", service.vote(editionId, request).status());
+        assertEquals("AWARD_POPULAR_ALREADY_VOTED", assertThrows(BusinessException.class,
+                () -> service.vote(editionId, request)).code());
+        assertEquals("AWARD_POPULAR_INVALID_FINALIST", assertThrows(BusinessException.class,
+                () -> service.vote(editionId, new AwardPopularVoteRequest(CONTEXT, UUID.randomUUID(),
+                        window.getVersion()))).code());
+    }
+
+    @Test
+    void twoFinalistsCannotResumeWithoutExplicitAuthorization() {
+        var window = preparePausedRoster(2);
+        assertThrows(BusinessException.class, () -> service().resume(editionId,
+                new AwardPopularResumeRequest(CONTEXT, AwardPopularResumeRequest.Mode.KEEP, null)));
+        assertEquals("PAUSED", window.statusAt(NOW));
+        assertFalse(window.isTwoFinalistsAuthorized());
+        verify(windows, never()).saveAndFlush(any());
+        verifyNoInteractions(votes);
+    }
+
+    @Test
+    void authorizationRequiresExactlyTwoFinalists() {
+        var window = preparePausedRoster(1);
+        assertThrows(BusinessException.class, () -> service().resume(editionId,
+                new AwardPopularResumeRequest(CONTEXT, AwardPopularResumeRequest.Mode.KEEP, null, true)));
+        assertEquals("PAUSED", window.statusAt(NOW));
+        assertFalse(window.isTwoFinalistsAuthorized());
+        verify(windows, never()).saveAndFlush(any());
+        verifyNoInteractions(votes);
+    }
+
+    @Test
+    void twoFinalistsAreNotPublicWithoutAuthorization() {
+        stubContext(NOW.minusSeconds(3600), NOW.plusSeconds(3600), 2);
+        assertThrows(BusinessException.class, () -> service().board(editionId, CONTEXT));
+        verifyNoInteractions(votes);
     }
 
     @Test

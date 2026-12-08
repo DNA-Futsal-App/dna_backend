@@ -62,6 +62,20 @@ public interface AwardPopularVotingFinalistRepository extends Repository<AwardPr
                                  @Param("gender") String gender,
                                  @Param("contestCategory") String contestCategory);
 
+    @Query(value = """
+        SELECT EXISTS (SELECT 1 FROM award_popular_context_windows w
+          WHERE w.edition_id = :editionId AND w.event_id = :eventId
+            AND w.division_id = :divisionId AND w.category_id = :categoryId
+            AND w.gender = :gender AND w.contest_category = :contestCategory
+            AND w.two_finalists_authorized = true)
+        """, nativeQuery = true)
+    boolean allowsTwoFinalists(@Param("editionId") UUID editionId,
+                               @Param("eventId") long eventId,
+                               @Param("divisionId") long divisionId,
+                               @Param("categoryId") long categoryId,
+                               @Param("gender") String gender,
+                               @Param("contestCategory") String contestCategory);
+
     @Query("""
         select r.eventId, r.divisionId, r.divisionName,
                r.categoryId, r.categoryName, r.gender, f.contestCategory
@@ -70,7 +84,13 @@ public interface AwardPopularVotingFinalistRepository extends Repository<AwardPr
           and f.editionId = :editionId and r.editionId = :editionId
         group by r.eventId, r.divisionId, r.divisionName,
                  r.categoryId, r.categoryName, r.gender, f.contestCategory
-        having count(f) in (3, 4)
+        having count(f) in (3, 4) or (count(f) = 2 and exists (
+            select w.id from AwardPopularContextWindow w
+            where w.editionId = :editionId and w.eventId = r.eventId
+              and w.divisionId = r.divisionId and w.categoryId = r.categoryId
+              and w.gender = r.gender and w.contestCategory = f.contestCategory
+              and w.twoFinalistsAuthorized = true
+        ))
         """)
     List<Object[]> contexts(@Param("editionId") UUID editionId);
 
